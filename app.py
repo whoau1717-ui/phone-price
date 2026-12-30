@@ -55,5 +55,6 @@ try:
         )
 
 except Exception as e:
-    st.error(f"연결 오류: {e}")
-    st.info("Secrets 설정과 시트 공유를 확인해주세요.")
+    import traceback
+    st.error("연결 오류 발생")
+    st.code(traceback.format_exc())
