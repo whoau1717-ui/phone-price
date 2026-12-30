@@ -4,3 +4,5 @@ openpyxl
 easyocr
 Pillow
 numpy
+gspread
+google-auth
