@@ -1,46 +1,59 @@
 import streamlit as st
 import pandas as pd
-from io import BytesIO
-import easyocr
-from PIL import Image
-import numpy as np
+import gspread
+from google.oauth2.service_account import Credentials
 
 st.set_page_config(page_title="휴대폰 가격 비교", layout="wide")
-st.title("📱 휴대폰 가격 비교 + OCR")
-st.caption("엑셀 업로드 + 사진 OCR (API 없음)")
+st.title("📱 휴대폰 가격 비교 (구글 시트)")
+st.caption("구글 시트와 실시간 연동")
 
-# OCR 리더 (한 번만 로드)
+SCOPES = [
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive"
+]
+
 @st.cache_resource
-def load_reader():
-    return easyocr.Reader(['ko', 'en'], gpu=False)
+def get_client():
+    creds = Credentials.from_service_account_info(
+        st.secrets["gcp_service_account"],
+        scopes=SCOPES
+    )
+    return gspread.authorize(creds)
 
-reader = load_reader()
+try:
+    client = get_client()
+    SHEET_URL = st.secrets["sheet_url"]
+    
+    spreadsheet = client.open_by_url(SHEET_URL)
+    worksheet = spreadsheet.sheet1
+    
+    data = worksheet.get_all_records()
+    df = pd.DataFrame(data)
+    
+    st.success(f"시트에서 불러옴 · 총 {len(df)}행")
+    
+    edited_df = st.data_editor(
+        df,
+        num_rows="dynamic",
+        use_container_width=True,
+        height=500
+    )
+    
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button("💾 구글 시트에 저장", type="primary"):
+            worksheet.clear()
+            worksheet.update([edited_df.columns.tolist()] + edited_df.fillna("").values.tolist())
+            st.success("시트에 저장 완료!")
+            st.rerun()
+    with col2:
+        st.download_button(
+            "📥 엑셀 다운로드",
+            edited_df.to_csv(index=False).encode("utf-8-sig"),
+            "단가표.csv",
+            "text/csv"
+        )
 
-tab1, tab2 = st.tabs(["📊 엑셀 단가표", "📷 사진 OCR"])
-
-with tab1:
-    st.subheader("엑셀 단가표")
-    uploaded_file = st.file_uploader("단가표 엑셀 올리기", type=["xlsx", "xls"])
-    if uploaded_file:
-        df = pd.read_excel(uploaded_file)
-        edited_df = st.data_editor(df, num_rows="dynamic", use_container_width=True, height=500)
-        
-        buffer = BytesIO()
-        with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-            edited_df.to_excel(writer, index=False)
-        buffer.seek(0)
-        st.download_button("수정한 파일 다운로드", buffer, "수정된_단가표.xlsx")
-
-with tab2:
-    st.subheader("사진에서 글자 읽기")
-    uploaded_image = st.file_uploader("가격표 사진 올리기", type=["png", "jpg", "jpeg"], key="ocr")
-    if uploaded_image:
-        image = Image.open(uploaded_image)
-        st.image(image, width=400)
-        
-        if st.button("OCR 실행"):
-            with st.spinner("글자 읽는 중... (처음엔 조금 걸려요)"):
-                img_array = np.array(image)
-                results = reader.readtext(img_array)
-                text = "\n".join([res[1] for res in results])
-                st.text_area("추출된 글자", text, height=300)
+except Exception as e:
+    st.error(f"연결 오류: {e}")
+    st.info("Secrets 설정과 시트 공유를 확인해주세요.")
