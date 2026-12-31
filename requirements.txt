@@ -6,3 +6,10 @@ Pillow
 numpy
 gspread
 google-auth
+streamlit
+pandas
+gspread
+google-auth
+easyocr
+Pillow
+numpy
