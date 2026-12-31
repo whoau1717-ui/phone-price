@@ -1,55 +1,73 @@
 import streamlit as st
 import pandas as pd
+import gspread
+from google.oauth2.service_account import Credentials
 from io import BytesIO
+from PIL import Image
+import easyocr
+import numpy as np
 
-st.set_page_config(page_title="휴대폰 가격 비교", layout="wide")
-st.title("📱 휴대폰 가격 비교 프로그램")
-st.caption("엑셀 단가표를 올리고 바로 수정·비교할 수 있어요")
+st.set_page_config(page_title="휴대폰 단가 계산", layout="wide")
+st.title("📱 휴대폰 단가 계산 (요금제별)")
+st.caption("구글 시트 연동 + 추가 정책")
 
-# 파일 업로드
-uploaded_file = st.file_uploader("단가표 엑셀 파일을 올려주세요 (.xlsx, .xls)", type=["xlsx", "xls"])
+SHEET_URL = "https://docs.google.com/spreadsheets/d/1foB1-mkbu8YEpxBo9hXHXWTI_pWNmfkIBvowNudK92k/edit"
 
-if uploaded_file is not None:
-    try:
-        df = pd.read_excel(uploaded_file)
-        st.success(f"파일을 불러왔습니다! (총 {len(df)}개 행)")
+SCOPES = [
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive"
+]
 
-        st.subheader("📋 단가표 (직접 수정 가능)")
-        edited_df = st.data_editor(
-            df,
-            num_rows="dynamic",
-            use_container_width=True,
-            height=500
-        )
+@st.cache_resource
+def get_client():
+    creds = Credentials.from_service_account_info(
+        st.secrets["gcp_service_account"], scopes=SCOPES
+    )
+    return gspread.authorize(creds)
 
-        # 수정된 파일 다운로드
-        buffer = BytesIO()
-        with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-            edited_df.to_excel(writer, index=False, sheet_name="단가표")
-        buffer.seek(0)
+@st.cache_resource
+def load_ocr():
+    return easyocr.Reader(['ko', 'en'], gpu=False)
 
-        st.download_button(
-            label="💾 수정한 단가표 다운로드",
-            data=buffer,
-            file_name="수정된_단가표.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        )
+try:
+    client = get_client()
+    spreadsheet = client.open_by_url(SHEET_URL)
+    worksheet = spreadsheet.sheet1  # 첫 번째 시트 (필요하면 탭 이름 변경)
+    data = worksheet.get_all_values()
+    df = pd.DataFrame(data)
+    st.success(f"시트 연결 성공 · {df.shape[0]}행 × {df.shape[1]}열")
+except Exception as e:
+    st.error(f"시트 연결 오류: {e}")
+    st.stop()
 
-        # 간단한 비교 기능
-        if len(edited_df) > 0:
-            st.subheader("🔍 빠른 비교")
-            cols = edited_df.columns.tolist()
-            if cols:
-                selected_col = st.selectbox("비교할 열 선택", cols)
-                st.dataframe(edited_df[[selected_col]].describe(), use_container_width=True)
+tab1, tab2, tab3 = st.tabs(["📊 시트 데이터", "📷 추가 정책 (텍스트/사진)", "💡 계산"])
 
-    except Exception as e:
-        st.error(f"파일을 읽는 중 오류가 발생했습니다: {e}")
-else:
-    st.info("👆 엑셀 단가표 파일을 올려주세요.")
-    st.markdown("""
-    **사용 방법**
-    1. 엑셀 파일 업로드
-    2. 표에서 직접 가격 수정
-    3. 아래 버튼으로 수정된 파일 다운로드
-    """)
+with tab1:
+    st.subheader("원본 시트 데이터")
+    st.dataframe(df, use_container_width=True, height=500)
+
+with tab2:
+    st.subheader("추가 정책 입력")
+    policy_text = st.text_area("텍스트로 추가 정책 붙여넣기", height=150)
+    uploaded_img = st.file_uploader("또는 정책 사진 올리기", type=["png", "jpg", "jpeg"])
+    
+    if uploaded_img:
+        image = Image.open(uploaded_img)
+        st.image(image, width=400)
+        if st.button("사진에서 글자 읽기 (OCR)"):
+            reader = load_ocr()
+            with st.spinner("읽는 중..."):
+                results = reader.readtext(np.array(image))
+                ocr_text = "\n".join([r[1] for r in results])
+                st.text_area("OCR 결과", ocr_text, height=200)
+                if ocr_text:
+                    policy_text = ocr_text  # 이후 계산에 활용 가능
+
+    if policy_text:
+        st.info("추가 정책이 입력되었습니다. 계산 탭에서 반영 가능합니다.")
+
+with tab3:
+    st.subheader("간단 계산 예시")
+    st.write("시트 데이터와 추가 정책을 바탕으로 계산 로직을 여기에 추가할 수 있습니다.")
+    st.dataframe(df.head(20), use_container_width=True)
+    st.caption("원하는 계산 방식(예: 특정 요금제 열 합산)을 알려주시면 정교하게 넣을게요.")
