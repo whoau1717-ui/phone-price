@@ -1,55 +1,59 @@
 import streamlit as st
 import pandas as pd
-from io import BytesIO
+import gspread
+from google.oauth2.service_account import Credentials
+from datetime import date
 
-st.set_page_config(page_title="휴대폰 가격 비교", layout="wide")
-st.title("📱 휴대폰 가격 비교 프로그램")
-st.caption("엑셀 단가표를 올리고 바로 수정·비교할 수 있어요")
+st.set_page_config(page_title="휴대폰 단가 계산", layout="wide")
+st.title("📱 휴대폰 단가 계산")
+st.caption("시트 연동 + 기간 한정 추가 정책")
 
-# 파일 업로드
-uploaded_file = st.file_uploader("단가표 엑셀 파일을 올려주세요 (.xlsx, .xls)", type=["xlsx", "xls"])
+SHEET_URL = "https://docs.google.com/spreadsheets/d/1foB1-mkbu8YEpxBo9hXHXWTI_pWNmfkIBvowNudK92k/edit"
 
-if uploaded_file is not None:
-    try:
-        df = pd.read_excel(uploaded_file)
-        st.success(f"파일을 불러왔습니다! (총 {len(df)}개 행)")
+SCOPES = [
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive"
+]
 
-        st.subheader("📋 단가표 (직접 수정 가능)")
-        edited_df = st.data_editor(
-            df,
-            num_rows="dynamic",
-            use_container_width=True,
-            height=500
-        )
+@st.cache_resource
+def get_client():
+    creds = Credentials.from_service_account_info(
+        st.secrets["gcp_service_account"], scopes=SCOPES
+    )
+    return gspread.authorize(creds)
 
-        # 수정된 파일 다운로드
-        buffer = BytesIO()
-        with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-            edited_df.to_excel(writer, index=False, sheet_name="단가표")
-        buffer.seek(0)
+try:
+    client = get_client()
+    spreadsheet = client.open_by_url(SHEET_URL)
+    worksheet = spreadsheet.sheet1
+    data = worksheet.get_all_values()
+    df = pd.DataFrame(data)
+    st.success(f"시트 연결 성공 · {df.shape[0]}행 × {df.shape[1]}열")
+except Exception as e:
+    st.error(f"시트 연결 오류: {e}")
+    st.stop()
 
-        st.download_button(
-            label="💾 수정한 단가표 다운로드",
-            data=buffer,
-            file_name="수정된_단가표.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        )
+tab1, tab2 = st.tabs(["📊 시트 데이터", "📅 기간 추가 정책"])
 
-        # 간단한 비교 기능
-        if len(edited_df) > 0:
-            st.subheader("🔍 빠른 비교")
-            cols = edited_df.columns.tolist()
-            if cols:
-                selected_col = st.selectbox("비교할 열 선택", cols)
-                st.dataframe(edited_df[[selected_col]].describe(), use_container_width=True)
+with tab1:
+    st.subheader("시트 데이터")
+    st.dataframe(df, use_container_width=True, height=500)
 
-    except Exception as e:
-        st.error(f"파일을 읽는 중 오류가 발생했습니다: {e}")
-else:
-    st.info("👆 엑셀 단가표 파일을 올려주세요.")
-    st.markdown("""
-    **사용 방법**
-    1. 엑셀 파일 업로드
-    2. 표에서 직접 가격 수정
-    3. 아래 버튼으로 수정된 파일 다운로드
-    """)
+with tab2:
+    st.subheader("기간 한정 추가 정책")
+    col1, col2 = st.columns(2)
+    with col1:
+        start = st.date_input("시작일", value=date.today())
+    with col2:
+        end = st.date_input("종료일", value=date.today())
+    
+    policy = st.text_area("정책 내용", height=120)
+    
+    today = date.today()
+    if start <= today <= end:
+        st.success("✅ 현재 유효한 정책입니다.")
+    else:
+        st.warning("⚠️ 기간이 유효하지 않습니다. (자동 종료)")
+    
+    if policy:
+        st.info(f"입력된 정책: {policy}")
