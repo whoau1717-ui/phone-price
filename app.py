@@ -29,10 +29,54 @@ def get_client():
 def load_ocr():
     return easyocr.Reader(['ko', 'en'], gpu=False)
 
+def ocr_to_dataframe(results, y_threshold=20):
+    """OCR 결과를 위치 기준으로 표 형태로 변환"""
+    if not results:
+        return pd.DataFrame()
+    
+    # (y중심, x중심, 텍스트) 리스트
+    items = []
+    for (bbox, text, conf) in results:
+        ys = [p[1] for p in bbox]
+        xs = [p[0] for p in bbox]
+        y_center = sum(ys) / len(ys)
+        x_center = sum(xs) / len(xs)
+        items.append((y_center, x_center, text))
+    
+    # y좌표로 행 그룹화
+    items.sort(key=lambda x: x[0])
+    rows = []
+    current_row = []
+    current_y = None
+    
+    for y, x, text in items:
+        if current_y is None or abs(y - current_y) < y_threshold:
+            current_row.append((x, text))
+            if current_y is None:
+                current_y = y
+        else:
+            if current_row:
+                current_row.sort(key=lambda t: t[0])  # x순 정렬
+                rows.append([t[1] for t in current_row])
+            current_row = [(x, text)]
+            current_y = y
+    
+    if current_row:
+        current_row.sort(key=lambda t: t[0])
+        rows.append([t[1] for t in current_row])
+    
+    # 열 수 맞추기
+    if rows:
+        max_cols = max(len(r) for r in rows)
+        for r in rows:
+            r.extend([''] * (max_cols - len(r)))
+        return pd.DataFrame(rows)
+    return pd.DataFrame()
+
 try:
     client = get_client()
     spreadsheet = client.open_by_url(SHEET_URL)
-    worksheet = spreadsheet.sheet1  # 첫 번째 시트 (필요하면 탭 이름 변경)
+    worksheet = spreadsheet.sheet1
     data = worksheet.get_all_values()
     df = pd.DataFrame(data)
     st.success(f"시트 연결 성공 · {df.shape[0]}행 × {df.shape[1]}열")
@@ -54,17 +98,23 @@ with tab2:
     if uploaded_img:
         image = Image.open(uploaded_img)
         st.image(image, width=400)
-        if st.button("사진에서 글자 읽기 (OCR)"):
+        if st.button("사진에서 글자 읽기 (표 형태로)"):
             reader = load_ocr()
-            with st.spinner("읽는 중..."):
+            with st.spinner("읽는 중... (표 형태로 정리합니다)"):
                 results = reader.readtext(np.array(image))
-                ocr_text = "\n".join([r[1] for r in results])
-                st.text_area("OCR 결과", ocr_text, height=200)
-                if ocr_text:
-                    policy_text = ocr_text  # 이후 계산에 활용 가능
+                ocr_df = ocr_to_dataframe(results)
+                if not ocr_df.empty:
+                    st.success("표 형태로 정리됨")
+                    st.dataframe(ocr_df, use_container_width=True)
+                    # 텍스트도 함께 저장
+                    policy_text = ocr_df.to_string(index=False)
+                else:
+                    st.warning("표로 변환하지 못했습니다. 원본 텍스트:")
+                    text = "\n".join([r[1] for r in results])
+                    st.text_area("OCR 원본", text, height=200)
 
     if policy_text:
-        st.info("추가 정책이 입력되었습니다. 계산 탭에서 반영 가능합니다.")
+        st.info("추가 정책이 입력되었습니다.")
 
 with tab3:
     st.subheader("간단 계산 예시")
